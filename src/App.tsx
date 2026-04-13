@@ -6,7 +6,7 @@
 import React, { useState, useEffect } from 'react';
 import CryptoJS from 'crypto-js';
 import forge from 'node-forge';
-import { Lock, Unlock, Copy, Shield, KeyRound, ArrowRightLeft, Check, AlertCircle, Key, RefreshCw, Send } from 'lucide-react';
+import { Lock, Unlock, Copy, Shield, KeyRound, ArrowRightLeft, Check, AlertCircle, Key, RefreshCw, Send, Hash } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 const extractBase64Key = (pem: string) => {
@@ -43,6 +43,7 @@ export default function App() {
   const [rsaTargetKey, setRsaTargetKey] = useState(''); // Used for either recipient's public key or my private key
   const [rsaOutputText, setRsaOutputText] = useState('');
 
+  const [teamCode, setTeamCode] = useState('');
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
 
@@ -51,14 +52,14 @@ export default function App() {
     if (cryptoType === 'symmetric') {
       processSymmetric();
     }
-  }, [inputText, secretKey, mode, algorithm, cryptoType]);
+  }, [inputText, secretKey, mode, algorithm, cryptoType, teamCode]);
 
   // Asymmetric Effect
   useEffect(() => {
     if (cryptoType === 'asymmetric' && rsaMode !== 'generate') {
       processAsymmetric();
     }
-  }, [rsaInputText, rsaTargetKey, rsaMode, cryptoType]);
+  }, [rsaInputText, rsaTargetKey, rsaMode, cryptoType, teamCode]);
 
   const processSymmetric = () => {
     setError('');
@@ -72,24 +73,27 @@ export default function App() {
       return;
     }
 
+    const cleanInput = inputText.replace(/^\s*\[Team-[A-Z0-9]{6}\]\s*/i, '').trim();
+    const prefix = teamCode ? `[Team-${CryptoJS.SHA256(teamCode).toString().substring(0, 6).toUpperCase()}]\n` : '';
+
     try {
       if (mode === 'encrypt') {
         let encrypted = '';
         switch (algorithm) {
-          case 'AES': encrypted = CryptoJS.AES.encrypt(inputText, secretKey).toString(); break;
-          case 'TripleDES': encrypted = CryptoJS.TripleDES.encrypt(inputText, secretKey).toString(); break;
-          case 'Rabbit': encrypted = CryptoJS.Rabbit.encrypt(inputText, secretKey).toString(); break;
-          case 'RC4': encrypted = CryptoJS.RC4.encrypt(inputText, secretKey).toString(); break;
+          case 'AES': encrypted = CryptoJS.AES.encrypt(cleanInput, secretKey).toString(); break;
+          case 'TripleDES': encrypted = CryptoJS.TripleDES.encrypt(cleanInput, secretKey).toString(); break;
+          case 'Rabbit': encrypted = CryptoJS.Rabbit.encrypt(cleanInput, secretKey).toString(); break;
+          case 'RC4': encrypted = CryptoJS.RC4.encrypt(cleanInput, secretKey).toString(); break;
         }
-        setOutputText(encrypted);
+        setOutputText(prefix + encrypted);
       } else {
         let decrypted = '';
         let bytes;
         switch (algorithm) {
-          case 'AES': bytes = CryptoJS.AES.decrypt(inputText, secretKey); break;
-          case 'TripleDES': bytes = CryptoJS.TripleDES.decrypt(inputText, secretKey); break;
-          case 'Rabbit': bytes = CryptoJS.Rabbit.decrypt(inputText, secretKey); break;
-          case 'RC4': bytes = CryptoJS.RC4.decrypt(inputText, secretKey); break;
+          case 'AES': bytes = CryptoJS.AES.decrypt(cleanInput, secretKey); break;
+          case 'TripleDES': bytes = CryptoJS.TripleDES.decrypt(cleanInput, secretKey); break;
+          case 'Rabbit': bytes = CryptoJS.Rabbit.decrypt(cleanInput, secretKey); break;
+          case 'RC4': bytes = CryptoJS.RC4.decrypt(cleanInput, secretKey); break;
         }
         
         if (bytes) {
@@ -140,18 +144,21 @@ export default function App() {
       return;
     }
 
+    const cleanInput = rsaInputText.replace(/^\s*\[Team-[A-Z0-9]{6}\]\s*/i, '').trim();
+    const prefix = teamCode ? `[Team-${CryptoJS.SHA256(teamCode).toString().substring(0, 6).toUpperCase()}]\n` : '';
+
     try {
       if (rsaMode === 'encrypt') {
         // Encrypt with Public Key
         const pemKey = formatAsPem(rsaTargetKey, 'PUBLIC KEY');
         const publicKey = forge.pki.publicKeyFromPem(pemKey);
-        const encrypted = publicKey.encrypt(forge.util.encodeUtf8(rsaInputText), 'RSA-OAEP');
-        setRsaOutputText(forge.util.encode64(encrypted));
+        const encrypted = publicKey.encrypt(forge.util.encodeUtf8(cleanInput), 'RSA-OAEP');
+        setRsaOutputText(prefix + forge.util.encode64(encrypted));
       } else if (rsaMode === 'decrypt') {
         // Decrypt with Private Key
         const pemKey = formatAsPem(rsaTargetKey, 'RSA PRIVATE KEY');
         const privateKey = forge.pki.privateKeyFromPem(pemKey);
-        const decrypted = privateKey.decrypt(forge.util.decode64(rsaInputText), 'RSA-OAEP');
+        const decrypted = privateKey.decrypt(forge.util.decode64(cleanInput), 'RSA-OAEP');
         setRsaOutputText(forge.util.decodeUtf8(decrypted));
       }
     } catch (err) {
@@ -223,6 +230,32 @@ export default function App() {
           {/* Left Column: Config & Input */}
           <div className="lg:col-span-5 space-y-6">
             
+            {/* Team Tag Card */}
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 shadow-lg">
+              <h2 className="text-sm font-semibold text-zinc-300 uppercase tracking-wider mb-4 flex items-center gap-2">
+                <Hash className="w-4 h-4" />
+                匿名防伪标识 (Team Tag)
+              </h2>
+              <div>
+                <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                  团队暗号 (输入任意词，将生成不可逆的 Hash 作为公开标识)
+                </label>
+                <input
+                  type="text"
+                  value={teamCode}
+                  onChange={(e) => setTeamCode(e.target.value)}
+                  placeholder="例如：CryptoRangers2024"
+                  className="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-colors font-mono"
+                />
+                {teamCode && (
+                  <p className="mt-3 text-xs text-emerald-400/80 flex items-center gap-1.5 bg-emerald-500/10 p-2 rounded-md border border-emerald-500/20">
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                    <span>发出的密文将带有前缀: <strong className="text-emerald-400 font-mono">[Team-{CryptoJS.SHA256(teamCode).toString().substring(0, 6).toUpperCase()}]</strong></span>
+                  </p>
+                )}
+              </div>
+            </div>
+
             {cryptoType === 'symmetric' ? (
               /* SYMMETRIC CONFIG */
               <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 shadow-lg">

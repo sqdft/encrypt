@@ -1,5 +1,5 @@
 {
-  "name": "CryptoVault",
-  "description": "A secure team encryption system for cryptography students.",
+  "name": "小羊老师的加密系统",
+  "description": "支持对称加密和非对称加密的密码学教学工具，适用于安全数据传输学习。",
   "requestFramePermissions": []
 }
