@@ -3,18 +3,32 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import CryptoJS from 'crypto-js';
 import forge from 'node-forge';
-import { Lock, Unlock, Copy, Shield, KeyRound, ArrowRightLeft, Check, AlertCircle, Key, RefreshCw, Send, Hash } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  ArrowRightLeft,
+  Check,
+  ChevronDown,
+  Copy,
+  Eye,
+  EyeOff,
+  Fingerprint,
+  KeyRound,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  Unlock,
+} from 'lucide-react';
 
-const extractBase64Key = (pem: string) => {
-  return pem
+const extractBase64Key = (pem: string) =>
+  pem
     .replace(/-----BEGIN [^-]+-----/g, '')
     .replace(/-----END [^-]+-----/g, '')
     .replace(/\s+/g, '');
-};
 
 const formatAsPem = (base64Key: string, type: 'PUBLIC KEY' | 'RSA PRIVATE KEY') => {
   if (base64Key.includes('-----BEGIN')) return base64Key;
@@ -23,42 +37,79 @@ const formatAsPem = (base64Key: string, type: 'PUBLIC KEY' | 'RSA PRIVATE KEY') 
   return `-----BEGIN ${type}-----\n${chunks.join('\n')}\n-----END ${type}-----`;
 };
 
+type CryptoType = 'symmetric' | 'asymmetric';
+type SymmetricMode = 'encrypt' | 'decrypt';
+type RsaMode = 'generate' | 'encrypt' | 'decrypt';
+type CopyTarget = 'result' | 'public' | 'private' | null;
+
+const symmetricAlgorithms = [
+  {
+    value: 'AES',
+    label: 'AES',
+    note: '推荐',
+    description: '适合日常使用，优先选择这一项。',
+  },
+  {
+    value: 'TripleDES',
+    label: 'Triple DES',
+    note: '兼容',
+    description: '用于兼容旧内容，不建议作为新方案。',
+  },
+  {
+    value: 'Rabbit',
+    label: 'Rabbit',
+    note: '流加密',
+    description: '轻量的流加密算法，适合兼容已有内容。',
+  },
+  {
+    value: 'RC4',
+    label: 'RC4',
+    note: '旧式',
+    description: '仅用于读取旧内容，不建议继续使用。',
+  },
+];
+
 export default function App() {
-  const [cryptoType, setCryptoType] = useState<'symmetric' | 'asymmetric'>('symmetric');
-  
-  // Symmetric State
-  const [mode, setMode] = useState<'encrypt' | 'decrypt'>('encrypt');
+  const [cryptoType, setCryptoType] = useState<CryptoType>('symmetric');
+  const [mode, setMode] = useState<SymmetricMode>('encrypt');
   const [algorithm, setAlgorithm] = useState('AES');
   const [secretKey, setSecretKey] = useState('');
+  const [showSecretKey, setShowSecretKey] = useState(false);
   const [inputText, setInputText] = useState('');
   const [outputText, setOutputText] = useState('');
-  
-  // Asymmetric State
-  const [rsaMode, setRsaMode] = useState<'generate' | 'encrypt' | 'decrypt'>('generate');
+  const [rsaMode, setRsaMode] = useState<RsaMode>('generate');
   const [myPublicKey, setMyPublicKey] = useState('');
   const [myPrivateKey, setMyPrivateKey] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
-  
   const [rsaInputText, setRsaInputText] = useState('');
-  const [rsaTargetKey, setRsaTargetKey] = useState(''); // Used for either recipient's public key or my private key
+  const [rsaTargetKey, setRsaTargetKey] = useState('');
   const [rsaOutputText, setRsaOutputText] = useState('');
-
   const [teamCode, setTeamCode] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [copiedTarget, setCopiedTarget] = useState<CopyTarget>(null);
   const [error, setError] = useState('');
 
-  // Symmetric Effect
+  const teamTag = useMemo(
+    () =>
+      teamCode
+        ? `Team-${CryptoJS.SHA256(teamCode).toString().slice(0, 6).toUpperCase()}`
+        : '',
+    [teamCode],
+  );
+
+  const selectedAlgorithm =
+    symmetricAlgorithms.find((item) => item.value === algorithm) ?? symmetricAlgorithms[0];
+  const isEncrypting =
+    (cryptoType === 'symmetric' && mode === 'encrypt') ||
+    (cryptoType === 'asymmetric' && rsaMode === 'encrypt');
+  const activeInput = cryptoType === 'symmetric' ? inputText : rsaInputText;
+  const activeOutput = cryptoType === 'symmetric' ? outputText : rsaOutputText;
+
   useEffect(() => {
-    if (cryptoType === 'symmetric') {
-      processSymmetric();
-    }
+    if (cryptoType === 'symmetric') processSymmetric();
   }, [inputText, secretKey, mode, algorithm, cryptoType, teamCode]);
 
-  // Asymmetric Effect
   useEffect(() => {
-    if (cryptoType === 'asymmetric' && rsaMode !== 'generate') {
-      processAsymmetric();
-    }
+    if (cryptoType === 'asymmetric' && rsaMode !== 'generate') processAsymmetric();
   }, [rsaInputText, rsaTargetKey, rsaMode, cryptoType, teamCode]);
 
   const processSymmetric = () => {
@@ -69,63 +120,67 @@ export default function App() {
     }
     if (!secretKey) {
       setOutputText('');
-      setError('请输入团队密钥 (Secret Key)');
+      setError('请先填写共享密钥');
       return;
     }
 
     const cleanInput = inputText.replace(/^\s*\[Team-[A-Z0-9]{6}\]\s*/i, '').trim();
-    const prefix = teamCode ? `[Team-${CryptoJS.SHA256(teamCode).toString().substring(0, 6).toUpperCase()}]\n` : '';
+    const prefix = teamTag ? `[${teamTag}]\n` : '';
 
     try {
       if (mode === 'encrypt') {
         let encrypted = '';
         switch (algorithm) {
-          case 'AES': encrypted = CryptoJS.AES.encrypt(cleanInput, secretKey).toString(); break;
-          case 'TripleDES': encrypted = CryptoJS.TripleDES.encrypt(cleanInput, secretKey).toString(); break;
-          case 'Rabbit': encrypted = CryptoJS.Rabbit.encrypt(cleanInput, secretKey).toString(); break;
-          case 'RC4': encrypted = CryptoJS.RC4.encrypt(cleanInput, secretKey).toString(); break;
+          case 'AES':
+            encrypted = CryptoJS.AES.encrypt(cleanInput, secretKey).toString();
+            break;
+          case 'TripleDES':
+            encrypted = CryptoJS.TripleDES.encrypt(cleanInput, secretKey).toString();
+            break;
+          case 'Rabbit':
+            encrypted = CryptoJS.Rabbit.encrypt(cleanInput, secretKey).toString();
+            break;
+          case 'RC4':
+            encrypted = CryptoJS.RC4.encrypt(cleanInput, secretKey).toString();
+            break;
         }
         setOutputText(prefix + encrypted);
       } else {
-        let decrypted = '';
         let bytes;
         switch (algorithm) {
-          case 'AES': bytes = CryptoJS.AES.decrypt(cleanInput, secretKey); break;
-          case 'TripleDES': bytes = CryptoJS.TripleDES.decrypt(cleanInput, secretKey); break;
-          case 'Rabbit': bytes = CryptoJS.Rabbit.decrypt(cleanInput, secretKey); break;
-          case 'RC4': bytes = CryptoJS.RC4.decrypt(cleanInput, secretKey); break;
+          case 'AES':
+            bytes = CryptoJS.AES.decrypt(cleanInput, secretKey);
+            break;
+          case 'TripleDES':
+            bytes = CryptoJS.TripleDES.decrypt(cleanInput, secretKey);
+            break;
+          case 'Rabbit':
+            bytes = CryptoJS.Rabbit.decrypt(cleanInput, secretKey);
+            break;
+          case 'RC4':
+            bytes = CryptoJS.RC4.decrypt(cleanInput, secretKey);
+            break;
         }
-        
-        if (bytes) {
-          decrypted = bytes.toString(CryptoJS.enc.Utf8);
-          if (!decrypted) throw new Error('Decryption failed');
-          setOutputText(decrypted);
-        } else {
-          throw new Error('Decryption failed');
-        }
+        const decrypted = bytes?.toString(CryptoJS.enc.Utf8) || '';
+        if (!decrypted) throw new Error('Decryption failed');
+        setOutputText(decrypted);
       }
-    } catch (err) {
+    } catch {
       setOutputText('');
-      setError('解密失败：密钥错误、算法不匹配或密文损坏。');
+      setError('无法解密，请检查密钥、算法或密文是否正确');
     }
   };
 
   const generateRSAKeys = () => {
     setIsGenerating(true);
     setError('');
-    
-    // Use setTimeout to allow UI to render the loading state
-    setTimeout(() => {
+    window.setTimeout(() => {
       try {
-        // Generate a 1024-bit key pair (fast enough for browser demo, 2048 is more secure but slower)
         const keypair = forge.pki.rsa.generateKeyPair({ bits: 1024, e: 0x10001 });
-        const pubPem = forge.pki.publicKeyToPem(keypair.publicKey);
-        const privPem = forge.pki.privateKeyToPem(keypair.privateKey);
-        
-        setMyPublicKey(extractBase64Key(pubPem));
-        setMyPrivateKey(extractBase64Key(privPem));
-      } catch (err) {
-        setError('密钥生成失败');
+        setMyPublicKey(extractBase64Key(forge.pki.publicKeyToPem(keypair.publicKey)));
+        setMyPrivateKey(extractBase64Key(forge.pki.privateKeyToPem(keypair.privateKey)));
+      } catch {
+        setError('密钥生成失败，请稍后重试');
       } finally {
         setIsGenerating(false);
       }
@@ -140,456 +195,532 @@ export default function App() {
     }
     if (!rsaTargetKey) {
       setRsaOutputText('');
-      setError(rsaMode === 'encrypt' ? '请输入接收方的公钥 (Public Key)' : '请输入你的私钥 (Private Key)');
+      setError(rsaMode === 'encrypt' ? '请先粘贴接收方公钥' : '请先粘贴你的私钥');
       return;
     }
 
     const cleanInput = rsaInputText.replace(/^\s*\[Team-[A-Z0-9]{6}\]\s*/i, '').trim();
-    const prefix = teamCode ? `[Team-${CryptoJS.SHA256(teamCode).toString().substring(0, 6).toUpperCase()}]\n` : '';
+    const prefix = teamTag ? `[${teamTag}]\n` : '';
 
     try {
       if (rsaMode === 'encrypt') {
-        // Encrypt with Public Key
-        const pemKey = formatAsPem(rsaTargetKey, 'PUBLIC KEY');
-        const publicKey = forge.pki.publicKeyFromPem(pemKey);
+        const publicKey = forge.pki.publicKeyFromPem(formatAsPem(rsaTargetKey, 'PUBLIC KEY'));
         const encrypted = publicKey.encrypt(forge.util.encodeUtf8(cleanInput), 'RSA-OAEP');
         setRsaOutputText(prefix + forge.util.encode64(encrypted));
-      } else if (rsaMode === 'decrypt') {
-        // Decrypt with Private Key
-        const pemKey = formatAsPem(rsaTargetKey, 'RSA PRIVATE KEY');
-        const privateKey = forge.pki.privateKeyFromPem(pemKey);
+      } else {
+        const privateKey = forge.pki.privateKeyFromPem(
+          formatAsPem(rsaTargetKey, 'RSA PRIVATE KEY'),
+        );
         const decrypted = privateKey.decrypt(forge.util.decode64(cleanInput), 'RSA-OAEP');
         setRsaOutputText(forge.util.decodeUtf8(decrypted));
       }
-    } catch (err) {
+    } catch {
       setRsaOutputText('');
-      setError(rsaMode === 'encrypt' ? '加密失败：公钥格式错误。' : '解密失败：私钥错误或密文损坏。');
+      setError(rsaMode === 'encrypt' ? '公钥格式不正确，无法加密' : '私钥不匹配或密文已损坏');
     }
   };
 
-  const handleCopy = (text: string) => {
+  const handleCopy = async (text: string, target: CopyTarget) => {
     if (!text) return;
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedTarget(target);
+      window.setTimeout(() => setCopiedTarget(null), 1800);
+    } catch {
+      setError('复制失败，请手动选中内容复制');
+    }
   };
 
-  const toggleSymmetricMode = () => {
+  const switchCryptoType = (type: CryptoType) => {
+    setCryptoType(type);
+    setError('');
+  };
+
+  const switchSymmetricMode = (nextMode: SymmetricMode) => {
+    setMode(nextMode);
+    setError('');
+  };
+
+  const switchRsaMode = (nextMode: RsaMode) => {
+    setRsaMode(nextMode);
+    setError('');
+    setRsaInputText('');
+    setRsaOutputText('');
+    setRsaTargetKey(nextMode === 'decrypt' ? myPrivateKey : '');
+  };
+
+  const transferSymmetricResult = () => {
+    if (!outputText) return;
     setMode(mode === 'encrypt' ? 'decrypt' : 'encrypt');
     setInputText(outputText);
   };
 
+  const clearActiveInput = () =>
+    cryptoType === 'symmetric' ? setInputText('') : setRsaInputText('');
+
+  const isKeyGenerationView = cryptoType === 'asymmetric' && rsaMode === 'generate';
+
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 font-sans p-4 md:p-8 flex flex-col items-center">
-      <div className="w-full max-w-5xl">
-        
-        {/* Header */}
-        <header className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-8 border-b border-zinc-800 pb-6">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-emerald-500/10 rounded-xl border border-emerald-500/20">
-              <Shield className="w-8 h-8 text-emerald-400" />
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand" aria-label="小羊密信">
+            <div className="brand-mark" aria-hidden="true">
+              <Lock size={15} strokeWidth={2.2} />
+            </div>
+            <div className="brand-copy">
+              <strong>小羊密信</strong>
+              <span>本地加密工具</span>
+            </div>
+          </div>
+
+          <nav className="type-switch" aria-label="选择加密方式">
+            <button
+              type="button"
+              aria-pressed={cryptoType === 'symmetric'}
+              className={cryptoType === 'symmetric' ? 'active' : ''}
+              onClick={() => switchCryptoType('symmetric')}
+            >
+              <KeyRound size={14} />
+              共享密钥
+            </button>
+            <button
+              type="button"
+              aria-pressed={cryptoType === 'asymmetric'}
+              className={cryptoType === 'asymmetric' ? 'active' : ''}
+              onClick={() => switchCryptoType('asymmetric')}
+            >
+              <Fingerprint size={14} />
+              公私钥
+            </button>
+          </nav>
+
+          <div className="local-status">
+            <ShieldCheck size={15} />
+            <span>仅在本机处理</span>
+          </div>
+        </div>
+      </header>
+
+      <main className="page-wrap">
+        <section className="page-heading">
+          <div className="heading-copy">
+            <span className="page-kicker">
+              {cryptoType === 'symmetric' ? '共享密钥模式' : 'RSA 公私钥模式'}
+            </span>
+            <h1>{cryptoType === 'symmetric' ? '共享密钥加密' : '公私钥加密'}</h1>
+            <p>
+              {cryptoType === 'symmetric'
+                ? '适合已经安全约定同一密钥的双方，输入内容后会自动处理。'
+                : '用公钥加密、私钥解密，适合不便提前共享密码的场景。'}
+            </p>
+          </div>
+
+          <div className="privacy-note">
+            <div className="privacy-icon" aria-hidden="true">
+              <ShieldCheck size={18} />
             </div>
             <div>
-              <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-white">
-                CryptoVault <span className="text-zinc-500 font-normal text-lg ml-2">团队加密系统</span>
-              </h1>
-              <p className="text-zinc-400 text-sm mt-1">
-                端到端文本加密工具，确保您的团队信息安全。
-              </p>
+              <strong>所有运算都在浏览器中完成</strong>
+              <span>明文、密钥和结果不会上传</span>
             </div>
           </div>
+        </section>
 
-          {/* Crypto Type Selector */}
-          <div className="flex bg-zinc-900 rounded-lg p-1 border border-zinc-800 self-start md:self-auto">
-            <button
-              onClick={() => setCryptoType('symmetric')}
-              className={`px-4 py-2 text-sm font-medium rounded-md transition-all ${
-                cryptoType === 'symmetric' 
-                  ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700' 
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              对称加密 (AES)
-            </button>
-            <button
-              onClick={() => setCryptoType('asymmetric')}
-              className={`px-4 py-2 text-sm font-medium rounded-md transition-all ${
-                cryptoType === 'asymmetric' 
-                  ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700' 
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              非对称加密 (RSA)
-            </button>
-          </div>
-        </header>
-
-        {/* Main Content */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          
-          {/* Left Column: Config & Input */}
-          <div className="lg:col-span-5 space-y-6">
-            
-            {/* Team Tag Card */}
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 shadow-lg">
-              <h2 className="text-sm font-semibold text-zinc-300 uppercase tracking-wider mb-4 flex items-center gap-2">
-                <Hash className="w-4 h-4" />
-                匿名防伪标识 (Team Tag)
-              </h2>
+        <section className="workspace">
+          <aside className="settings-panel">
+            <div className="panel-head">
               <div>
-                <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                  团队暗号 (输入任意词，将生成不可逆的 Hash 作为公开标识)
-                </label>
-                <input
-                  type="text"
-                  value={teamCode}
-                  onChange={(e) => setTeamCode(e.target.value)}
-                  placeholder="例如：CryptoRangers2024"
-                  className="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-colors font-mono"
-                />
-                {teamCode && (
-                  <p className="mt-3 text-xs text-emerald-400/80 flex items-center gap-1.5 bg-emerald-500/10 p-2 rounded-md border border-emerald-500/20">
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>发出的密文将带有前缀: <strong className="text-emerald-400 font-mono">[Team-{CryptoJS.SHA256(teamCode).toString().substring(0, 6).toUpperCase()}]</strong></span>
-                  </p>
+                <span className="panel-label">配置</span>
+                <h2>{cryptoType === 'symmetric' ? '加密设置' : 'RSA 设置'}</h2>
+              </div>
+              {!isKeyGenerationView && (
+                <span className="live-status">
+                  <i />
+                  实时生效
+                </span>
+              )}
+            </div>
+
+            {cryptoType === 'symmetric' ? (
+              <div className="settings-body">
+                <div className="field">
+                  <div className="field-label-row">
+                    <label>操作</label>
+                    <span>选择处理方向</span>
+                  </div>
+                  <div className="seg two">
+                    <button
+                      type="button"
+                      aria-pressed={mode === 'encrypt'}
+                      className={mode === 'encrypt' ? 'active' : ''}
+                      onClick={() => switchSymmetricMode('encrypt')}
+                    >
+                      <Lock size={14} />
+                      加密
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={mode === 'decrypt'}
+                      className={mode === 'decrypt' ? 'active' : ''}
+                      onClick={() => switchSymmetricMode('decrypt')}
+                    >
+                      <Unlock size={14} />
+                      解密
+                    </button>
+                  </div>
+                </div>
+
+                <div className="field">
+                  <div className="field-label-row">
+                    <label htmlFor="algorithm">算法</label>
+                    <span>{selectedAlgorithm.note}</span>
+                  </div>
+                  <div className="select-wrap">
+                    <select
+                      id="algorithm"
+                      value={algorithm}
+                      onChange={(event) => setAlgorithm(event.target.value)}
+                    >
+                      {symmetricAlgorithms.map((item) => (
+                        <option key={item.value} value={item.value}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown size={15} aria-hidden="true" />
+                  </div>
+                  <p className="hint">{selectedAlgorithm.description}</p>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="secret-key">共享密钥</label>
+                  <div className="input-with-action">
+                    <input
+                      id="secret-key"
+                      type={showSecretKey ? 'text' : 'password'}
+                      value={secretKey}
+                      onChange={(event) => setSecretKey(event.target.value)}
+                      placeholder="输入双方约定的密钥"
+                      autoComplete="off"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSecretKey((current) => !current)}
+                      aria-label={showSecretKey ? '隐藏共享密钥' : '显示共享密钥'}
+                      title={showSecretKey ? '隐藏密钥' : '显示密钥'}
+                    >
+                      {showSecretKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                  <p className="hint">密钥和密文建议通过不同渠道发送。</p>
+                </div>
+              </div>
+            ) : (
+              <div className="settings-body">
+                <div className="field">
+                  <div className="field-label-row">
+                    <label>操作</label>
+                    <span>选择当前任务</span>
+                  </div>
+                  <div className="seg three">
+                    <button
+                      type="button"
+                      aria-pressed={rsaMode === 'generate'}
+                      className={rsaMode === 'generate' ? 'active' : ''}
+                      onClick={() => switchRsaMode('generate')}
+                    >
+                      生成
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={rsaMode === 'encrypt'}
+                      className={rsaMode === 'encrypt' ? 'active' : ''}
+                      onClick={() => switchRsaMode('encrypt')}
+                    >
+                      加密
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={rsaMode === 'decrypt'}
+                      className={rsaMode === 'decrypt' ? 'active' : ''}
+                      onClick={() => switchRsaMode('decrypt')}
+                    >
+                      解密
+                    </button>
+                  </div>
+                </div>
+
+                {rsaMode === 'generate' ? (
+                  <div className="key-intro">
+                    <div className="key-intro-title">
+                      <div className="key-intro-icon" aria-hidden="true">
+                        <KeyRound size={18} />
+                      </div>
+                      <div>
+                        <h3>创建一组新密钥</h3>
+                        <p>公钥可以分享，私钥只留给自己。</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={generateRSAKeys}
+                      disabled={isGenerating}
+                    >
+                      {isGenerating ? (
+                        <RefreshCw className="spin" size={16} />
+                      ) : (
+                        <KeyRound size={16} />
+                      )}
+                      {isGenerating
+                        ? '正在生成…'
+                        : myPublicKey
+                          ? '重新生成密钥'
+                          : '生成密钥对'}
+                    </button>
+                    <p className="hint">生成 1024 位演示密钥，适合短文本使用。</p>
+                  </div>
+                ) : (
+                  <div className="field">
+                    <label htmlFor="rsa-key">
+                      {rsaMode === 'encrypt' ? '接收方公钥' : '你的私钥'}
+                    </label>
+                    <textarea
+                      id="rsa-key"
+                      className="mono-area"
+                      value={rsaTargetKey}
+                      onChange={(event) => setRsaTargetKey(event.target.value)}
+                      placeholder={rsaMode === 'encrypt' ? '粘贴对方发来的公钥' : '粘贴你的私钥'}
+                      spellCheck={false}
+                    />
+                    <p className="hint">
+                      {rsaMode === 'encrypt'
+                        ? '公钥只能用于加密，不能解开消息。'
+                        : '私钥用于解密，请勿发送给任何人。'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="team-card">
+              <div className="team-head">
+                <div>
+                  <strong>团队标识</strong>
+                  <span>可选</span>
+                </div>
+                {teamTag && <code>[{teamTag}]</code>}
+              </div>
+              <p>给密文加一个可辨认的前缀，不会增强加密强度。</p>
+              <input
+                value={teamCode}
+                onChange={(event) => setTeamCode(event.target.value)}
+                placeholder="输入团队暗号"
+                aria-label="团队暗号"
+                autoComplete="off"
+              />
+            </div>
+          </aside>
+
+          <section className="work-panel">
+            <div className="panel-head work-head">
+              <div>
+                <span className="panel-label">{isKeyGenerationView ? '密钥' : '内容'}</span>
+                <h2>{isKeyGenerationView ? '保存密钥' : '输入与结果'}</h2>
+              </div>
+              <div className="work-actions">
+                {!isKeyGenerationView && <span className="auto-note">输入后自动处理</span>}
+                {cryptoType === 'symmetric' && outputText && (
+                  <button type="button" className="ghost-btn" onClick={transferSymmetricResult}>
+                    <ArrowRightLeft size={14} />
+                    反向处理
+                  </button>
                 )}
               </div>
             </div>
 
-            {cryptoType === 'symmetric' ? (
-              /* SYMMETRIC CONFIG */
-              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 shadow-lg">
-                <h2 className="text-sm font-semibold text-zinc-300 uppercase tracking-wider mb-4 flex items-center gap-2">
-                  <KeyRound className="w-4 h-4" />
-                  对称加密配置 (共享密钥)
-                </h2>
-                
-                <div className="space-y-4">
-                  {/* Mode Toggle */}
-                  <div className="flex bg-zinc-950 rounded-lg p-1 border border-zinc-800">
-                    <button
-                      onClick={() => setMode('encrypt')}
-                      className={`flex-1 flex items-center justify-center gap-2 py-2 text-sm font-medium rounded-md transition-all ${
-                        mode === 'encrypt' 
-                          ? 'bg-emerald-600 text-white shadow-sm' 
-                          : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50'
-                      }`}
-                    >
-                      <Lock className="w-4 h-4" />
-                      加密 (Encrypt)
-                    </button>
-                    <button
-                      onClick={() => setMode('decrypt')}
-                      className={`flex-1 flex items-center justify-center gap-2 py-2 text-sm font-medium rounded-md transition-all ${
-                        mode === 'decrypt' 
-                          ? 'bg-indigo-600 text-white shadow-sm' 
-                          : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50'
-                      }`}
-                    >
-                      <Unlock className="w-4 h-4" />
-                      解密 (Decrypt)
-                    </button>
-                  </div>
-
-                  {/* Algorithm Select */}
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                      加密算法 (Algorithm)
-                    </label>
-                    <select
-                      value={algorithm}
-                      onChange={(e) => setAlgorithm(e.target.value)}
-                      className="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-colors appearance-none"
-                    >
-                      <option value="AES">AES (推荐，最安全)</option>
-                      <option value="TripleDES">TripleDES</option>
-                      <option value="Rabbit">Rabbit</option>
-                      <option value="RC4">RC4</option>
-                    </select>
-                  </div>
-
-                  {/* Secret Key */}
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                      团队密钥 (Secret Key) - 必须安全传输
-                    </label>
-                    <input
-                      type="password"
-                      value={secretKey}
-                      onChange={(e) => setSecretKey(e.target.value)}
-                      placeholder="输入你们约定的密码..."
-                      className="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-colors font-mono"
-                    />
-                  </div>
-                </div>
-              </div>
+            {isKeyGenerationView ? (
+              <KeyPairView
+                publicKey={myPublicKey}
+                privateKey={myPrivateKey}
+                copiedTarget={copiedTarget}
+                onCopy={handleCopy}
+              />
             ) : (
-              /* ASYMMETRIC CONFIG */
-              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 shadow-lg">
-                <h2 className="text-sm font-semibold text-zinc-300 uppercase tracking-wider mb-4 flex items-center gap-2">
-                  <Key className="w-4 h-4" />
-                  非对称加密 (RSA)
-                </h2>
-                
-                <div className="space-y-4">
-                  {/* RSA Mode Toggle */}
-                  <div className="flex bg-zinc-950 rounded-lg p-1 border border-zinc-800">
-                    <button
-                      onClick={() => { setRsaMode('generate'); setError(''); }}
-                      className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded-md transition-all ${
-                        rsaMode === 'generate' ? 'bg-zinc-800 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      生成密钥对
-                    </button>
-                    <button
-                      onClick={() => { setRsaMode('encrypt'); setError(''); setRsaTargetKey(''); setRsaInputText(''); }}
-                      className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded-md transition-all ${
-                        rsaMode === 'encrypt' ? 'bg-emerald-600 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <Lock className="w-3.5 h-3.5" />
-                      公钥加密
-                    </button>
-                    <button
-                      onClick={() => { setRsaMode('decrypt'); setError(''); setRsaTargetKey(myPrivateKey); setRsaInputText(''); }}
-                      className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-medium rounded-md transition-all ${
-                        rsaMode === 'decrypt' ? 'bg-indigo-600 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <Unlock className="w-3.5 h-3.5" />
-                      私钥解密
-                    </button>
-                  </div>
-
-                  {rsaMode === 'generate' && (
-                    <div className="pt-2">
-                      <p className="text-xs text-zinc-400 mb-4 leading-relaxed">
-                        非对称加密需要一对密钥。你可以把<strong className="text-emerald-400">公钥</strong>发给任何人，但必须把<strong className="text-indigo-400">私钥</strong>死死藏在自己电脑里。
-                      </p>
+              <div className="editor-grid">
+                <section className="editor-card input-card">
+                  <div className="editor-head">
+                    <div>
+                      <span>输入</span>
+                      <h3>{isEncrypting ? '原始内容' : '待解密密文'}</h3>
+                    </div>
+                    {activeInput && (
                       <button
-                        onClick={generateRSAKeys}
-                        disabled={isGenerating}
-                        className="w-full flex items-center justify-center gap-2 bg-zinc-100 hover:bg-white text-zinc-900 py-2.5 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
+                        type="button"
+                        className="icon-btn"
+                        onClick={clearActiveInput}
+                        title="清空输入"
+                        aria-label="清空输入"
                       >
-                        {isGenerating ? <RefreshCw className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
-                        {isGenerating ? '正在生成 1024-bit 密钥对...' : '生成我的 RSA 密钥对'}
+                        <Trash2 size={14} />
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
+                  <textarea
+                    value={activeInput}
+                    onChange={(event) =>
+                      cryptoType === 'symmetric'
+                        ? setInputText(event.target.value)
+                        : setRsaInputText(event.target.value)
+                    }
+                    placeholder={
+                      isEncrypting
+                        ? '在这里输入需要加密的内容…'
+                        : '在这里粘贴需要解密的密文…'
+                    }
+                    spellCheck={false}
+                    aria-label={isEncrypting ? '需要加密的内容' : '需要解密的密文'}
+                  />
+                  <div className="editor-foot">
+                    <span>{activeInput.length} 字符</span>
+                    <span>
+                      {teamTag && isEncrypting ? `将附加 [${teamTag}]` : '内容不会保存'}
+                    </span>
+                  </div>
+                </section>
 
-                  {rsaMode === 'encrypt' && (
-                    <div className="pt-2">
-                      <label className="block text-xs font-medium text-zinc-400 mb-1.5 flex justify-between">
-                        <span>接收方的公钥 (Public Key)</span>
-                        <span className="text-emerald-500/70">用来锁门</span>
-                      </label>
-                      <textarea
-                        value={rsaTargetKey}
-                        onChange={(e) => setRsaTargetKey(e.target.value)}
-                        placeholder="粘贴你要发送给的人的公钥 (纯 Base64 字符串)..."
-                        className="w-full h-24 bg-zinc-950 border border-zinc-800 text-emerald-400/80 rounded-lg p-3 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-colors resize-none font-mono"
-                      />
-                    </div>
-                  )}
-
-                  {rsaMode === 'decrypt' && (
-                    <div className="pt-2">
-                      <label className="block text-xs font-medium text-zinc-400 mb-1.5 flex justify-between">
-                        <span>你的私钥 (Private Key)</span>
-                        <span className="text-indigo-500/70">用来开门 (绝不外传)</span>
-                      </label>
-                      <textarea
-                        value={rsaTargetKey}
-                        onChange={(e) => setRsaTargetKey(e.target.value)}
-                        placeholder="粘贴你自己的私钥 (纯 Base64 字符串)..."
-                        className="w-full h-24 bg-zinc-950 border border-zinc-800 text-indigo-400/80 rounded-lg p-3 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-colors resize-none font-mono"
-                      />
-                    </div>
-                  )}
+                <div className="flow-bridge" aria-hidden="true">
+                  <div className="flow-line" />
+                  <div className="flow-dot">
+                    <ArrowRight size={15} />
+                  </div>
                 </div>
-              </div>
-            )}
 
-            {/* Input Card (Only show if not generating keys) */}
-            {!(cryptoType === 'asymmetric' && rsaMode === 'generate') && (
-              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 shadow-lg flex flex-col h-64">
-                <div className="flex items-center justify-between mb-3">
-                  <h2 className="text-sm font-semibold text-zinc-300 uppercase tracking-wider">
-                    {(cryptoType === 'symmetric' && mode === 'encrypt') || (cryptoType === 'asymmetric' && rsaMode === 'encrypt') 
-                      ? '明文输入 (Plaintext)' 
-                      : '密文输入 (Ciphertext)'}
-                  </h2>
-                </div>
-                <textarea
-                  value={cryptoType === 'symmetric' ? inputText : rsaInputText}
-                  onChange={(e) => cryptoType === 'symmetric' ? setInputText(e.target.value) : setRsaInputText(e.target.value)}
-                  placeholder={(cryptoType === 'symmetric' && mode === 'encrypt') || (cryptoType === 'asymmetric' && rsaMode === 'encrypt') 
-                    ? "在此输入你要加密的秘密信息..." 
-                    : "在此粘贴你要解密的密文..."}
-                  className="flex-1 w-full bg-zinc-950 border border-zinc-800 text-zinc-200 rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-colors resize-none font-mono"
-                />
-              </div>
-            )}
-            
-          </div>
-
-          {/* Middle: Transfer Button (Desktop only, only for symmetric) */}
-          <div className="hidden lg:flex col-span-1 items-center justify-center">
-            {cryptoType === 'symmetric' && (
-              <button 
-                onClick={toggleSymmetricMode}
-                className="p-3 bg-zinc-900 border border-zinc-800 rounded-full text-zinc-400 hover:text-white hover:bg-zinc-800 hover:border-zinc-700 transition-all shadow-lg group"
-                title="切换模式并将结果作为输入"
-              >
-                <ArrowRightLeft className="w-5 h-5 group-hover:scale-110 transition-transform" />
-              </button>
-            )}
-          </div>
-
-          {/* Right Column: Output */}
-          <div className="lg:col-span-6 flex flex-col h-full min-h-[400px]">
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 shadow-lg flex-1 flex flex-col relative overflow-hidden">
-              
-              {/* Background Decoration */}
-              <div className="absolute top-0 right-0 -mt-16 -mr-16 w-64 h-64 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none"></div>
-              
-              {cryptoType === 'asymmetric' && rsaMode === 'generate' ? (
-                /* RSA KEY GENERATION OUTPUT */
-                <div className="flex-1 relative z-10 flex flex-col h-full">
-                  <h2 className="text-sm font-semibold text-zinc-300 uppercase tracking-wider mb-4">
-                    你的密钥对 (Key Pair)
-                  </h2>
-                  
-                  {myPublicKey ? (
-                    <div className="flex-1 flex flex-col gap-4 overflow-y-auto pr-2 custom-scrollbar">
-                      {/* Public Key */}
-                      <div className="flex flex-col">
-                        <div className="flex items-center justify-between mb-2">
-                          <label className="text-xs font-medium text-emerald-400 flex items-center gap-1.5">
-                            <Send className="w-3.5 h-3.5" />
-                            公钥 (Public Key) - 发送给你的组员
-                          </label>
-                          <button onClick={() => handleCopy(myPublicKey)} className="text-xs text-zinc-400 hover:text-white flex items-center gap-1">
-                            <Copy className="w-3 h-3" /> 复制
-                          </button>
-                        </div>
-                        <textarea
-                          readOnly
-                          value={myPublicKey}
-                          className="w-full h-32 bg-zinc-950/50 border border-emerald-500/20 text-emerald-400/70 rounded-lg p-3 text-[10px] focus:outline-none resize-none font-mono"
-                        />
-                      </div>
-                      
-                      {/* Private Key */}
-                      <div className="flex flex-col">
-                        <div className="flex items-center justify-between mb-2">
-                          <label className="text-xs font-medium text-indigo-400 flex items-center gap-1.5">
-                            <Shield className="w-3.5 h-3.5" />
-                            私钥 (Private Key) - 绝对不要发送给任何人！
-                          </label>
-                          <button onClick={() => handleCopy(myPrivateKey)} className="text-xs text-zinc-400 hover:text-white flex items-center gap-1">
-                            <Copy className="w-3 h-3" /> 复制
-                          </button>
-                        </div>
-                        <textarea
-                          readOnly
-                          value={myPrivateKey}
-                          className="w-full h-48 bg-zinc-950/50 border border-indigo-500/20 text-indigo-400/70 rounded-lg p-3 text-[10px] focus:outline-none resize-none font-mono"
-                        />
-                      </div>
+                <section
+                  className={`editor-card output-card ${error ? 'is-error' : ''} ${
+                    activeOutput && !error ? 'has-result' : ''
+                  }`}
+                  aria-live="polite"
+                >
+                  <div className="editor-head">
+                    <div>
+                      <span>输出</span>
+                      <h3>{isEncrypting ? '加密结果' : '解密内容'}</h3>
                     </div>
-                  ) : (
-                    <div className="flex-1 flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-zinc-800 rounded-xl">
-                      <Key className="w-12 h-12 text-zinc-800 mb-4" />
-                      <p className="text-zinc-500 text-sm max-w-xs">
-                        点击左侧按钮生成你的专属 RSA 密钥对。
-                      </p>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                /* STANDARD TEXT OUTPUT */
-                <>
-                  <div className="flex items-center justify-between mb-4 relative z-10">
-                    <h2 className="text-sm font-semibold text-zinc-300 uppercase tracking-wider flex items-center gap-2">
-                      {(cryptoType === 'symmetric' && mode === 'encrypt') || (cryptoType === 'asymmetric' && rsaMode === 'encrypt') 
-                        ? '加密结果 (Ciphertext)' 
-                        : '解密结果 (Plaintext)'}
-                    </h2>
                     <button
-                      onClick={() => handleCopy(cryptoType === 'symmetric' ? outputText : rsaOutputText)}
-                      disabled={cryptoType === 'symmetric' ? !outputText : !rsaOutputText}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
-                        (cryptoType === 'symmetric' ? !outputText : !rsaOutputText)
-                          ? 'bg-zinc-800/50 text-zinc-600 cursor-not-allowed' 
-                          : copied 
-                            ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' 
-                            : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white border border-zinc-700'
-                      }`}
+                      type="button"
+                      className="copy-btn"
+                      onClick={() => handleCopy(activeOutput, 'result')}
+                      disabled={!activeOutput}
                     >
-                      {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copied ? '已复制' : '复制结果'}
+                      {copiedTarget === 'result' ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedTarget === 'result' ? '已复制' : '复制'}
                     </button>
                   </div>
 
-                  <div className="flex-1 relative z-10 flex flex-col">
-                    <AnimatePresence mode="wait">
-                      {error ? (
-                        <motion.div
-                          key="error"
-                          initial={{ opacity: 0, y: 5 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -5 }}
-                          className="flex-1 flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-red-500/20 rounded-xl bg-red-500/5"
-                        >
-                          <AlertCircle className="w-10 h-10 text-red-400 mb-3" />
-                          <p className="text-red-400 font-medium">{error}</p>
-                        </motion.div>
-                      ) : (cryptoType === 'symmetric' ? outputText : rsaOutputText) ? (
-                        <motion.div
-                          key="output"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          className="flex-1"
-                        >
-                          <textarea
-                            readOnly
-                            value={cryptoType === 'symmetric' ? outputText : rsaOutputText}
-                            className="w-full h-full bg-zinc-950/50 border border-zinc-800/80 text-emerald-400 rounded-xl p-4 text-sm focus:outline-none resize-none font-mono leading-relaxed"
-                          />
-                        </motion.div>
-                      ) : (
-                        <motion.div
-                          key="empty"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          className="flex-1 flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-zinc-800 rounded-xl"
-                        >
-                          <Shield className="w-12 h-12 text-zinc-800 mb-4" />
-                          <p className="text-zinc-500 text-sm max-w-xs">
-                            输入信息和相应的密钥后，结果将实时显示在这里。
-                          </p>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
+                  {error ? (
+                    <div className="state-box error-box">
+                      <AlertTriangle size={22} />
+                      <strong>暂时无法处理</strong>
+                      <p>{error}</p>
+                    </div>
+                  ) : activeOutput ? (
+                    <textarea
+                      className="result-text"
+                      readOnly
+                      value={activeOutput}
+                      spellCheck={false}
+                      aria-label="处理结果"
+                    />
+                  ) : (
+                    <div className="state-box empty-box">
+                      <div className="state-icon">
+                        <ShieldCheck size={21} />
+                      </div>
+                      <strong>结果会显示在这里</strong>
+                      <p>完成左侧配置，再输入需要处理的内容。</p>
+                    </div>
+                  )}
 
-        </div>
-        
-        {/* Footer */}
-        <footer className="mt-12 text-center text-zinc-600 text-xs flex flex-col items-center justify-center gap-2">
-          <div className="flex items-center gap-2">
-            <Lock className="w-3 h-3" />
-            <span>所有加密和解密过程均在您的浏览器本地完成，数据不会上传到任何服务器。</span>
-          </div>
+                  <div className="editor-foot">
+                    <span>{activeOutput.length} 字符</span>
+                    <span>{activeOutput ? '已在本机完成' : '等待输入'}</span>
+                  </div>
+                </section>
+              </div>
+            )}
+          </section>
+        </section>
+
+        <footer className="page-footer">
+          <span>小羊密信</span>
+          <i />
+          <span>加密、解密与密钥生成均在当前浏览器中完成</span>
         </footer>
+      </main>
+    </div>
+  );
+}
+
+function KeyPairView({
+  publicKey,
+  privateKey,
+  copiedTarget,
+  onCopy,
+}: {
+  publicKey: string;
+  privateKey: string;
+  copiedTarget: CopyTarget;
+  onCopy: (text: string, target: CopyTarget) => void;
+}) {
+  if (!publicKey) {
+    return (
+      <div className="key-empty">
+        <div className="state-icon large" aria-hidden="true">
+          <KeyRound size={24} />
+        </div>
+        <h3>还没有生成密钥</h3>
+        <p>点击左侧“生成密钥对”，公钥和私钥会分别显示在这里。</p>
       </div>
+    );
+  }
+
+  return (
+    <div className="key-grid">
+      <section className="key-card is-public">
+        <div className="key-card-head">
+          <div>
+            <span>可以分享</span>
+            <h3>公钥</h3>
+            <p>发给需要向你发送加密消息的人。</p>
+          </div>
+          <button type="button" className="copy-btn" onClick={() => onCopy(publicKey, 'public')}>
+            {copiedTarget === 'public' ? <Check size={13} /> : <Copy size={13} />}
+            {copiedTarget === 'public' ? '已复制' : '复制公钥'}
+          </button>
+        </div>
+        <textarea readOnly value={publicKey} spellCheck={false} aria-label="公钥" />
+      </section>
+
+      <section className="key-card is-private">
+        <div className="key-card-head">
+          <div>
+            <span>仅自己保存</span>
+            <h3>私钥</h3>
+            <p>用于解开消息，任何情况下都不要发送给别人。</p>
+          </div>
+          <button
+            type="button"
+            className="copy-btn"
+            onClick={() => onCopy(privateKey, 'private')}
+          >
+            {copiedTarget === 'private' ? <Check size={13} /> : <Copy size={13} />}
+            {copiedTarget === 'private' ? '已复制' : '复制私钥'}
+          </button>
+        </div>
+        <textarea readOnly value={privateKey} spellCheck={false} aria-label="私钥" />
+      </section>
     </div>
   );
 }
